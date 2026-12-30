@@ -1,0 +1,3 @@
+cdsapi>=0.7.5
+eccodes>=2.39
+numpy>=2

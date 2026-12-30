@@ -1,0 +1,43 @@
+name: Fetch dust data
+
+on:
+  schedule:
+    - cron: "10 11,23 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: fetch
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r job/requirements.txt
+      - name: Fetch and build
+        env:
+          ADS_KEY: ${{ secrets.ADS_KEY }}
+        run: python job/fetch.py
+      - name: Publish to the data branch
+        run: |
+          if [ ! -f out/latest.bin ]; then echo "Nothing new to publish."; exit 0; fi
+          cd out
+          git init -q -b data
+          git config user.name "dustcast-data"
+          git config user.email "hello@five6n.com"
+          git add latest.bin latest.json
+          git commit -q -m "Dust data"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
+      - name: Keep the schedule alive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/fetch.yml/enable" || true
