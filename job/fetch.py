@@ -21,7 +21,7 @@ ADS_URL = "https://ads.atmosphere.copernicus.eu/api"
 META_URL = "https://raw.githubusercontent.com/exemesh/dustcast-data/data/latest.json"
 
 AREA = [28, -20, 0, 20]  # north, west, south, east
-STEP_HOURS = 3
+STEP_HOURS = 1  # a reading for every hour
 LEADS = [str(h) for h in range(0, 121, STEP_HOURS)]
 MIN_AGE_HOURS = 11  # a run is asked for only this long after its start time
 
