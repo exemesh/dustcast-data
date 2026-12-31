@@ -10,6 +10,7 @@ only names and values that the dataset's own download form offers.
 import datetime as dt
 import json
 import os
+import struct
 import sys
 import urllib.request
 
@@ -33,6 +34,7 @@ LEVEL_VARS = [
 # GRIB parameter numbers, which do not change, mapped to short names used here.
 PARAMS = {210073: "pm25", 210074: "pm10", 134: "sp", 167: "t2", 210004: "d1", 210005: "d2", 210006: "d3"}
 R_DRY = 287.05  # J per kg per K
+FORMAT = 2  # latest.bin starts with a 32 byte header that says which forecast it holds
 
 
 def pick_run(now):
@@ -48,9 +50,11 @@ def pick_run(now):
 
 
 def published_run():
+    """The run already on the data branch, or None if it is missing or in an older file layout."""
     try:
         with urllib.request.urlopen(META_URL, timeout=20) as r:
-            return json.load(r).get("run")
+            meta = json.load(r)
+        return meta.get("run") if meta.get("format") == FORMAT else None
     except Exception:
         return None
 
@@ -140,9 +144,17 @@ def build(surface, levels, grid_a, grid_b):
 def write(cube, grid, run, outdir):
     lat0, lon0, dlat, dlon, nlat, nlon = grid
     os.makedirs(outdir, exist_ok=True)
+    # Header, little endian: "DC02", run start in seconds since 1970, hours per step,
+    # steps, rows, columns, then first latitude, first longitude and the two grid steps.
+    header = struct.pack("<4sIHHHHffff", b"DC02", int(run.timestamp()), STEP_HOURS, len(LEADS), nlat, nlon,
+                         lat0, lon0, -abs(dlat), abs(dlon))
+    assert len(header) == 32
     with open(os.path.join(outdir, "latest.bin"), "wb") as f:
+        f.write(header)
         f.write(cube.tobytes())
     meta = {
+        "format": FORMAT,
+        "headerBytes": 32,
         "run": run.strftime("%Y-%m-%dT%H:00Z"),
         "made": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
         "stepHours": STEP_HOURS,
@@ -151,7 +163,7 @@ def write(cube, grid, run, outdir):
         "unit": "micrograms per cubic metre, whole numbers, unsigned 16 bit little endian",
         "order": "var, step, lat, lon",
         "lat0": lat0, "lon0": lon0, "dlat": -abs(dlat), "dlon": abs(dlon), "nlat": nlat, "nlon": nlon,
-        "bytes": int(cube.nbytes),
+        "bytes": int(cube.nbytes) + 32,
         "credit": "Generated using Copernicus Atmosphere Monitoring Service information.",
     }
     with open(os.path.join(outdir, "latest.json"), "w") as f:
