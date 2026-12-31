@@ -19,6 +19,8 @@ import numpy as np
 DATASET = "cams-global-atmospheric-composition-forecasts"
 ADS_URL = "https://ads.atmosphere.copernicus.eu/api"
 META_URL = "https://raw.githubusercontent.com/exemesh/dustcast-data/data/latest.json"
+BIN_URL = "https://raw.githubusercontent.com/exemesh/dustcast-data/data/latest.bin"
+HISTORY_HOURS = 24  # hours kept from the file before, so a 24 hour average is always possible
 
 AREA = [28, -20, 0, 20]  # north, west, south, east
 STEP_HOURS = 1  # a reading for every hour
@@ -141,12 +143,42 @@ def build(surface, levels, grid_a, grid_b):
     return np.clip(np.rint(cube), 0, 65535).astype("<u2")
 
 
-def write(cube, grid, run, outdir):
+def with_history(cube, grid, run):
+    """Puts up to HISTORY_HOURS of readings from the file already published in front of the new ones.
+
+    Returns (cube, hours added). Any problem with the old file means no history, never a failed run.
+    """
+    try:
+        with urllib.request.urlopen(BIN_URL, timeout=60) as r:
+            old = r.read()
+        magic, start, step_h, steps, nlat, nlon, lat0, lon0, dlat, dlon = struct.unpack("<4sIHHHHffff", old[:32])
+        if magic != b"DC02" or step_h != STEP_HOURS:
+            return cube, 0
+        if (nlat, nlon) != (grid[4], grid[5]) or abs(lat0 - grid[0]) > 0.01 or abs(lon0 - grid[1]) > 0.01:
+            return cube, 0
+        if len(old) != 32 + 3 * steps * nlat * nlon * 2:
+            return cube, 0
+        prev = np.frombuffer(old, dtype="<u2", offset=32).reshape(3, steps, nlat, nlon)
+        new_start = int(run.timestamp())
+        first = (new_start - HISTORY_HOURS * 3600 - start) // (STEP_HOURS * 3600)
+        last = (new_start - start) // (STEP_HOURS * 3600)  # one past the newest hour wanted
+        if (new_start - start) % (STEP_HOURS * 3600) or last <= 0 or last > steps:
+            return cube, 0
+        first = max(first, 0)
+        hist = prev[:, first:last]
+        return np.concatenate([hist, cube], axis=1), hist.shape[1]
+    except Exception as e:
+        print("No history added:", e)
+        return cube, 0
+
+
+def write(cube, grid, run, outdir, history=0):
     lat0, lon0, dlat, dlon, nlat, nlon = grid
+    start = run - dt.timedelta(hours=history * STEP_HOURS)
     os.makedirs(outdir, exist_ok=True)
-    # Header, little endian: "DC02", run start in seconds since 1970, hours per step,
+    # Header, little endian: "DC02", time of the first reading in seconds since 1970, hours per step,
     # steps, rows, columns, then first latitude, first longitude and the two grid steps.
-    header = struct.pack("<4sIHHHHffff", b"DC02", int(run.timestamp()), STEP_HOURS, len(LEADS), nlat, nlon,
+    header = struct.pack("<4sIHHHHffff", b"DC02", int(start.timestamp()), STEP_HOURS, int(cube.shape[1]), nlat, nlon,
                          lat0, lon0, -abs(dlat), abs(dlon))
     assert len(header) == 32
     with open(os.path.join(outdir, "latest.bin"), "wb") as f:
@@ -156,9 +188,11 @@ def write(cube, grid, run, outdir):
         "format": FORMAT,
         "headerBytes": 32,
         "run": run.strftime("%Y-%m-%dT%H:00Z"),
+        "start": start.strftime("%Y-%m-%dT%H:00Z"),
+        "historyHours": history * STEP_HOURS,
         "made": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
         "stepHours": STEP_HOURS,
-        "steps": len(LEADS),
+        "steps": int(cube.shape[1]),
         "vars": ["dust", "pm10", "pm25"],
         "unit": "micrograms per cubic metre, whole numbers, unsigned 16 bit little endian",
         "order": "var, step, lat, lon",
@@ -192,8 +226,9 @@ def main():
     surface, ga = read_grib("work/surface.grib")
     levels, gb = read_grib("work/levels.grib")
     cube = build(surface, levels, ga, gb)
-    meta = write(cube, ga, run, "out")
-    mid = cube[:, 0]
+    cube, history = with_history(cube, ga, run)
+    meta = write(cube, ga, run, "out", history)
+    mid = cube[:, history]
     print("Published", json.dumps(meta))
     print("First step medians: dust %d, pm10 %d, pm25 %d" % tuple(int(np.median(m)) for m in mid))
     return 0
