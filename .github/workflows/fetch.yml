@@ -2,7 +2,7 @@ name: Fetch dust data
 
 on:
   schedule:
-    - cron: "10 11,23 * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions:
