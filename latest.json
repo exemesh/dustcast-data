@@ -1,0 +1,25 @@
+{
+ "format": 2,
+ "headerBytes": 32,
+ "run": "2027-01-01T12:00Z",
+ "start": "2026-12-31T12:00Z",
+ "historyHours": 24,
+ "made": "2027-01-02T00:42Z",
+ "stepHours": 1,
+ "steps": 145,
+ "vars": [
+  "dust",
+  "pm10",
+  "pm25"
+ ],
+ "unit": "micrograms per cubic metre, whole numbers, unsigned 16 bit little endian",
+ "order": "var, step, lat, lon",
+ "lat0": 28.0,
+ "lon0": -20.0,
+ "dlat": -0.4,
+ "dlon": 0.4,
+ "nlat": 71,
+ "nlon": 101,
+ "bytes": 6238802,
+ "credit": "Generated using Copernicus Atmosphere Monitoring Service information."
+}
